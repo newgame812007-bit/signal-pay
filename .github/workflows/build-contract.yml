@@ -1,0 +1,25 @@
+name: Build contract
+
+on:
+  push:
+    paths: ["contracts/**", ".github/workflows/build-contract.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add wasm32v1-none
+      - name: Test
+        run: cargo test --manifest-path contracts/sales-log/Cargo.toml
+      - name: Build wasm
+        run: cargo build --release --target wasm32v1-none --manifest-path contracts/sales-log/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sales_log-wasm
+          path: contracts/sales-log/target/wasm32v1-none/release/sales_log.wasm
