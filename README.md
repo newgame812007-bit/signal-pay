@@ -26,6 +26,7 @@ Bot ──signal + explorer link──▶ User
 | `signals.py` | **Demo** signal (price vs 20-day average). Pluggable: replace `get_signal()` |
 | `scripts/setup_testnet.py` | Creates funded merchant + buyer testnet accounts via Friendbot |
 | `scripts/pay.py` | Demo buyer: pays an order from the command line |
+| `start_bot.bat`, `pay_test.bat` | Double-click launchers for Windows |
 
 > The included signal is a textbook demo rule for judging purposes only. It is not a trading
 > strategy and not financial advice.
@@ -40,7 +41,8 @@ python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activ
 pip install -r requirements.txt
 python scripts/setup_testnet.py                    # prints MERCHANT_* and BUYER_* keys
 cp .env.example .env                               # Windows: copy .env.example .env
-# edit .env: TELEGRAM_TOKEN (from @BotFather), MERCHANT_PUBLIC, BUYER_SECRET
+# edit .env: TELEGRAM_TOKEN (from @BotFather), MERCHANT_PUBLIC, BUYER_SECRET,
+# and optionally MERCHANT_SECRET for automatic refunds
 python bot.py
 ```
 
@@ -62,13 +64,16 @@ pip install pytest && python -m pytest -q tests
 
 - Secrets live only in `.env` (git-ignored). The bot needs only the merchant **public** key.
 - A transaction hash can pay only one order; orders expire after 30 minutes.
-- Underpayments, wrong assets, failed transactions and wrong destinations are ignored.
+- Failed transactions, wrong assets and payments to other accounts are ignored.
+- **Automatic refunds:** a payment with an order memo that is already paid, expired, unknown or
+  too small is sent back to the payer (memo `REFUND SP...`) and the customer is notified.
+  Enable by adding `MERCHANT_SECRET` to `.env` (testnet / dedicated hot wallet only).
+  Transfers without an `SP...` memo are never touched.
 
 ## Roadmap
 
 - USDC pricing (set `ASSET_CODE=USDC` and `ASSET_ISSUER`), already supported in config
 - Soroban contract that records purchases on-chain as public proof of sales
-- Refunds for expired paid orders
 
 ## License
 

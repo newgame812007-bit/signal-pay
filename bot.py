@@ -11,7 +11,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 import payments
 import store
-from config import ASSET_CODE, MERCHANT_PUBLIC, POLL_SECONDS, PRICE, SYMBOLS, TELEGRAM_TOKEN
+from config import ASSET_CODE, MEMO_PREFIX, MERCHANT_PUBLIC, POLL_SECONDS, PRICE, SYMBOLS, TELEGRAM_TOKEN
 from signals import get_signal
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -66,11 +66,19 @@ async def watch_payments(app: Application):
 async def handle_record(app: Application, rec: dict):
     memo = payments.memo_of(rec)
     tx_hash = rec.get("transaction_hash", "")
-    if not memo or store.tx_already_used(con, tx_hash):
+    # Only our own order memos; never touch unrelated transfers to the merchant.
+    if not memo.startswith(MEMO_PREFIX) or not payments.is_incoming(rec):
+        return
+    if store.tx_already_used(con, tx_hash):
         return
     order = store.get_pending(con, memo)
-    if not order or not payments.is_valid_payment(rec, order["price"]):
-        return
+    if order and payments.is_valid_payment(rec, order["price"]):
+        await deliver(app, order, memo, tx_hash)
+    else:
+        await refund(app, rec, memo, tx_hash)
+
+
+async def deliver(app: Application, order, memo: str, tx_hash: str):
     store.mark_paid(con, memo, tx_hash)
     log.info("paid %s by tx %s", memo, tx_hash)
     try:
@@ -81,6 +89,27 @@ async def handle_record(app: Application, rec: dict):
         order["chat_id"],
         f"Payment confirmed: {payments.explorer_link(tx_hash)}\n\n{text}",
     )
+
+
+async def refund(app: Application, rec: dict, memo: str, tx_hash: str):
+    """Duplicate, late, unknown-memo or underpaid payment: send the money back."""
+    if not payments.refunds_enabled():
+        log.warning("payment %s (%s) needs a manual refund: MERCHANT_SECRET not set", tx_hash, memo)
+        return
+    try:
+        refund_hash = await asyncio.to_thread(payments.send_refund, rec["from"], rec["amount"], memo)
+    except Exception:
+        log.exception("refund failed for %s", tx_hash)
+        return
+    store.record_refund(con, tx_hash, memo, refund_hash)
+    log.info("refunded %s %s for %s", rec["amount"], ASSET_CODE, memo)
+    order = store.get_order(con, memo)
+    if order:
+        await app.bot.send_message(
+            order["chat_id"],
+            f"This payment could not be matched to an open order (already paid, expired or too small), "
+            f"so {rec['amount']} {ASSET_CODE} was refunded: {payments.explorer_link(refund_hash)}",
+        )
 
 
 _watcher = None

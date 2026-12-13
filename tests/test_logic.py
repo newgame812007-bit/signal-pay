@@ -29,3 +29,17 @@ def test_store_flow():
     assert store.get_pending(con, m) is None
     assert store.tx_already_used(con, "h1")
     assert store.stats(con) == {"paid": 1}
+
+def test_incoming_ignores_outgoing_refunds():
+    assert payments.is_incoming(rec(**{"from": "GBUYER"}))
+    assert not payments.is_incoming(rec(**{"from": "GMERCHANT"}))
+    assert not payments.is_incoming(rec(to="GBUYER", **{"from": "GMERCHANT"}))
+
+def test_refund_marks_tx_used():
+    con = store.connect(tempfile.mktemp())
+    m = store.new_order(con, 7, "ETH", "1")
+    store.mark_paid(con, m, "h1")
+    assert not store.tx_already_used(con, "h2")
+    store.record_refund(con, "h2", m, "r1")
+    assert store.tx_already_used(con, "h2")
+    assert store.get_order(con, m)["status"] == "paid"

@@ -1,15 +1,28 @@
 """Watch the merchant account on Horizon and match incoming payments to orders."""
 from decimal import Decimal
 
-from stellar_sdk import Server
+from datetime import datetime
 
-from config import ASSET_CODE, ASSET_ISSUER, HORIZON_URL, MERCHANT_PUBLIC
+from stellar_sdk import Asset, Keypair, Network, Server, TransactionBuilder
+
+from config import ASSET_CODE, ASSET_ISSUER, HORIZON_URL, MERCHANT_PUBLIC, MERCHANT_SECRET
 
 
 def asset_matches(rec: dict) -> bool:
     if ASSET_CODE.upper() == "XLM":
         return rec.get("asset_type") == "native"
     return rec.get("asset_code") == ASSET_CODE and rec.get("asset_issuer") == ASSET_ISSUER
+
+
+def is_incoming(rec: dict) -> bool:
+    """Successful payment of our asset to the merchant (any amount)."""
+    return (
+        rec.get("type") == "payment"
+        and rec.get("to") == MERCHANT_PUBLIC
+        and rec.get("from") != MERCHANT_PUBLIC
+        and rec.get("transaction_successful", True)
+        and asset_matches(rec)
+    )
 
 
 def is_valid_payment(rec: dict, order_price: str) -> bool:
@@ -55,6 +68,35 @@ def initial_cursor() -> str:
     resp = server.payments().for_account(MERCHANT_PUBLIC).order(desc=True).limit(1).call()
     records = resp["_embedded"]["records"]
     return records[0]["paging_token"] if records else "0"
+
+
+def refunds_enabled() -> bool:
+    return bool(MERCHANT_SECRET)
+
+
+def _asset() -> Asset:
+    return Asset.native() if ASSET_CODE.upper() == "XLM" else Asset(ASSET_CODE, ASSET_ISSUER)
+
+
+def send_refund(to: str, amount: str, memo: str) -> str:
+    """Send `amount` back to `to`. Returns the refund transaction hash."""
+    server = Server(HORIZON_URL)
+    kp = Keypair.from_secret(MERCHANT_SECRET)
+    passphrase = (
+        Network.TESTNET_NETWORK_PASSPHRASE if "testnet" in HORIZON_URL else Network.PUBLIC_NETWORK_PASSPHRASE
+    )
+    # Network clock, not the local one (avoids tx_too_late on machines with a wrong clock).
+    latest = server.ledgers().order(desc=True).limit(1).call()["_embedded"]["records"][0]
+    now = int(datetime.fromisoformat(latest["closed_at"].replace("Z", "+00:00")).timestamp())
+    tx = (
+        TransactionBuilder(server.load_account(kp.public_key), passphrase, base_fee=100)
+        .append_payment_op(to, _asset(), amount)
+        .add_text_memo(f"REFUND {memo}"[:28])
+        .add_time_bounds(0, now + 300)
+        .build()
+    )
+    tx.sign(kp)
+    return server.submit_transaction(tx)["hash"]
 
 
 def explorer_link(tx_hash: str) -> str:

@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS orders (
     tx_hash     TEXT
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS refunds (
+    tx_hash     TEXT PRIMARY KEY,   -- incoming payment that was refunded
+    memo        TEXT,
+    refund_hash TEXT,
+    created_at  INTEGER NOT NULL
+);
 """
 
 
@@ -56,7 +62,23 @@ def mark_paid(con, memo: str, tx_hash: str) -> None:
 
 
 def tx_already_used(con, tx_hash: str) -> bool:
-    return con.execute("SELECT 1 FROM orders WHERE tx_hash=?", (tx_hash,)).fetchone() is not None
+    return (
+        con.execute("SELECT 1 FROM orders WHERE tx_hash=?", (tx_hash,)).fetchone() is not None
+        or con.execute("SELECT 1 FROM refunds WHERE tx_hash=?", (tx_hash,)).fetchone() is not None
+    )
+
+
+def get_order(con, memo: str):
+    """Order in any status (used to tell a customer about a refund)."""
+    return con.execute("SELECT * FROM orders WHERE memo=?", (memo,)).fetchone()
+
+
+def record_refund(con, tx_hash: str, memo: str, refund_hash: str) -> None:
+    con.execute(
+        "INSERT INTO refunds (tx_hash, memo, refund_hash, created_at) VALUES (?,?,?,?)",
+        (tx_hash, memo, refund_hash, int(time.time())),
+    )
+    con.commit()
 
 
 def get_cursor(con) -> str:
