@@ -23,13 +23,38 @@ Bot ──signal + explorer link──▶ User
 | `bot.py` | Telegram commands `/start`, `/buy`, `/stats` and the payment watcher |
 | `payments.py` | Horizon polling and payment validation |
 | `store.py` | SQLite orders, expiry, replay protection, paging cursor |
+| `soroban.py` | Calls the **SalesLog** Soroban contract (deploy, `record_sale`, read totals) |
+| `contracts/sales-log` | Rust Soroban contract: tamper-proof public log of delivered sales |
 | `signals.py` | **Demo** signal (price vs 20-day average). Pluggable: replace `get_signal()` |
 | `scripts/setup_testnet.py` | Creates funded merchant + buyer testnet accounts via Friendbot |
 | `scripts/pay.py` | Demo buyer: pays an order from the command line |
-| `start_bot.bat`, `pay_test.bat` | Double-click launchers for Windows |
+| `start_bot.bat`, `pay_test.bat`, `deploy_contract.bat` | Double-click launchers for Windows |
 
 > The included signal is a textbook demo rule for judging purposes only. It is not a trading
 > strategy and not financial advice.
+
+## On-chain proof of sales (Soroban)
+
+Signal sellers usually "prove" their track record with screenshots. Signal Pay writes every
+delivered order to a **SalesLog** Soroban contract: order memo, asset, and the payment
+transaction hash. Only the merchant can write (`require_auth`), each order can be recorded only
+once, and anyone can read `total()`, `count(asset)` and `payment_of(order)` or watch the `sale`
+events. The bot's `/proof` command shows the live total and a link to the contract.
+
+```
+payment (Horizon) ──▶ bot delivers signal ──▶ record_sale(memo, BTC, payment_tx) on Soroban
+                                                    └─▶ event "sale" + totals anyone can audit
+```
+
+Build and deploy (no local Rust needed: GitHub Actions builds the wasm):
+
+1. Actions tab → **Build contract** → download the `sales_log-wasm` artifact → put
+   `sales_log.wasm` in the project folder. (Or build locally:
+   `cargo build --release --target wasm32v1-none --manifest-path contracts/sales-log/Cargo.toml`.)
+2. `python scripts/deploy_contract.py sales_log.wasm` (needs `MERCHANT_SECRET`).
+3. Put the printed `SALES_CONTRACT_ID` in `.env` and restart the bot.
+
+Contract tests: `cargo test --manifest-path contracts/sales-log/Cargo.toml`
 
 ## Run it (testnet, ~5 minutes)
 
@@ -73,7 +98,6 @@ pip install pytest && python -m pytest -q tests
 ## Roadmap
 
 - USDC pricing (set `ASSET_CODE=USDC` and `ASSET_ISSUER`), already supported in config
-- Soroban contract that records purchases on-chain as public proof of sales
 
 ## License
 

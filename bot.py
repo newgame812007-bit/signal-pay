@@ -10,6 +10,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 import payments
+import soroban
 import store
 from config import ASSET_CODE, MEMO_PREFIX, MERCHANT_PUBLIC, POLL_SECONDS, PRICE, SYMBOLS, TELEGRAM_TOKEN
 from signals import get_signal
@@ -25,7 +26,8 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Signal Pay - pay per signal on Stellar.\n"
         f"/buy <{'|'.join(SYMBOLS)}> - get a payment request ({PRICE} {ASSET_CODE})\n"
-        "/stats - orders so far"
+        "/stats - orders so far\n"
+        "/proof - total sales verified on-chain (Soroban)"
     )
 
 
@@ -45,6 +47,16 @@ async def buy(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s = store.stats(con)
     await update.message.reply_text(f"Paid: {s.get('paid', 0)} | Pending: {s.get('pending', 0)}")
+
+
+async def proof(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not soroban.enabled():
+        await update.message.reply_text("On-chain sales log is not configured.")
+        return
+    total = await asyncio.to_thread(soroban.read_total)
+    await update.message.reply_text(
+        f"Verified sales recorded on Stellar: {total}\nContract: {soroban.contract_link()}"
+    )
 
 
 async def watch_payments(app: Application):
@@ -89,6 +101,22 @@ async def deliver(app: Application, order, memo: str, tx_hash: str):
         order["chat_id"],
         f"Payment confirmed: {payments.explorer_link(tx_hash)}\n\n{text}",
     )
+    if soroban.enabled():
+        app.create_task(record_on_chain(app, order, memo, tx_hash))
+
+
+async def record_on_chain(app: Application, order, memo: str, tx_hash: str):
+    """Write the sale to the SalesLog contract: a public proof of sales anyone can audit."""
+    try:
+        sale_tx, total = await asyncio.to_thread(soroban.record_sale, memo, order["symbol"], tx_hash)
+    except Exception:
+        log.exception("on-chain record failed for %s", memo)
+        return
+    log.info("recorded %s on-chain as sale #%s", memo, total)
+    await app.bot.send_message(
+        order["chat_id"],
+        f"Recorded on-chain as sale #{total}: {payments.explorer_link(sale_tx)}",
+    )
 
 
 async def refund(app: Application, rec: dict, memo: str, tx_hash: str):
@@ -127,6 +155,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("buy", buy))
     app.add_handler(CommandHandler("stats", stats))
+    app.add_handler(CommandHandler("proof", proof))
     app.run_polling()
 
 
