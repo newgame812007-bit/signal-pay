@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal Pay · On-chain track record</title>
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js"></script>
+<style>
+  :root {
+    --bg: #0c0f14; --panel: #141922; --line: #232b38; --text: #e6e9ef; --muted: #8b95a7;
+    --accent: #7c9cff; --win: #3ccf91; --loss: #ff6b6b; --open: #f2c14e;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h1 span { color: var(--accent); }
+  .net { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; }
+  p.lead { color: var(--muted); max-width: 680px; line-height: 1.55; margin: 10px 0 28px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .card .v { font-size: 30px; font-weight: 650; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .card .s { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 10px; display: flex; }
+  .bar i { display: block; height: 100%; }
+  h2 { font-size: 15px; margin: 36px 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  .win { color: var(--win); } .loss { color: var(--loss); } .open { color: var(--open); }
+  .muted { color: var(--muted); }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  .how { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .how div { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; font-size: 14px; line-height: 1.5; color: var(--muted); }
+  .how b { color: var(--text); display: block; margin-bottom: 4px; }
+  #err { color: var(--loss); margin-top: 16px; }
+  footer { margin-top: 40px; font-size: 12px; color: var(--muted); }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Signal Pay · <span>on-chain track record</span></h1>
+    <span class="net" id="net">Stellar testnet</span>
+  </header>
+  <p class="lead">
+    Every signal is sealed as a hash on Stellar <em>before</em> any customer receives it, then revealed and scored
+    by the Soroban contract when its time window ends. Losing calls can't be deleted and winning calls can't be
+    invented after the fact. All numbers below are read live from the contract, not from our server.
+  </p>
+
+  <section class="cards">
+    <div class="card"><div class="k">Win rate</div><div class="v" id="rate">–</div>
+      <div class="bar"><i id="barW" class="" style="background:var(--win);width:0"></i><i id="barL" style="background:var(--loss);width:0"></i></div>
+      <div class="s" id="wl">–</div></div>
+    <div class="card"><div class="k">Signals sealed</div><div class="v" id="sigs">–</div><div class="s" id="open">–</div></div>
+    <div class="card"><div class="k">Verified sales</div><div class="v" id="sales">–</div><div class="s" id="byAsset">–</div></div>
+  </section>
+
+  <h2>Signals</h2>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>#</th><th>Asset</th><th>Sealed (UTC)</th><th>Window</th><th>Call</th><th>Entry</th><th>Exit</th><th>Result</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="8" class="muted">Loading from Soroban…</td></tr></tbody>
+  </table>
+  </div>
+  <div id="err"></div>
+
+  <h2>How it works</h2>
+  <div class="how">
+    <div><b>1 · Pay</b>A customer pays 1 XLM on Stellar with an order memo. The bot sees it on Horizon in seconds.</div>
+    <div><b>2 · Seal</b>The first time a signal is sold, <code>sha256(salt‖direction‖price)</code> is committed on-chain. The public sees only the hash.</div>
+    <div><b>3 · Deliver</b>The customer receives the signal plus the sealing transaction, and the sale is logged with <code>record_sale</code>.</div>
+    <div><b>4 · Score</b>After the window, <code>settle</code> reveals the call. The contract checks the hash and the time, and counts a win or a loss.</div>
+  </div>
+
+  <footer>
+    Contract <a id="cLink" target="_blank" rel="noopener"></a> ·
+    Source <a href="https://github.com/newgame812007-bit/signal-pay" target="_blank" rel="noopener">github.com/newgame812007-bit/signal-pay</a> ·
+    Demo signals only, not financial advice.
+  </footer>
+</main>
+
+<script>
+const q = new URLSearchParams(location.search);
+const CONTRACT = q.get("contract") || "CB4YSQ6EBDFFXMSTPJVJ5E3UMZST4JWOWX3VOU6Z4WQXLV2MNFTXYLHP";
+const SOURCE = q.get("source") || "GBZKNDZIIKKNIUX4UVRBOP7KE7UFZYAYKI2JDDCQXTFXT4YWLIR4MXFO";
+const RPC = q.get("rpc") || "https://soroban-testnet.stellar.org";
+const ASSETS = ["BTC", "ETH", "BNB"];
+const S = StellarSdk;
+const server = new S.rpc.Server(RPC);
+const contract = new S.Contract(CONTRACT);
+const EXPERT = "https://stellar.expert/explorer/testnet";
+
+document.getElementById("cLink").href = `${EXPERT}/contract/${CONTRACT}`;
+document.getElementById("cLink").textContent = CONTRACT.slice(0, 6) + "…" + CONTRACT.slice(-6);
+
+async function call(fn, ...args) {
+  // Read-only: simulate a call, nothing is signed or submitted.
+  const tx = new S.TransactionBuilder(new S.Account(SOURCE, "0"), { fee: "100", networkPassphrase: S.Networks.TESTNET })
+    .addOperation(contract.call(fn, ...args)).setTimeout(0).build();
+  const sim = await server.simulateTransaction(tx);
+  if (S.rpc.Api.isSimulationError(sim)) throw new Error(`${fn}: ${sim.error}`);
+  return S.scValToNative(sim.result.retval);
+}
+
+const price = v => (Number(v) / 1e8).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+const when = t => new Date(Number(t) * 1000).toISOString().replace("T", " ").slice(0, 16);
+const dur = s => { s = Number(s); return s >= 86400 ? `${s / 86400}d` : s >= 3600 ? `${s / 3600}h` : `${s / 60}m`; };
+
+async function load() {
+  try {
+    const [st, total, ...counts] = await Promise.all([call("stats"), call("total"),
+      ...ASSETS.map(a => call("count", S.nativeToScVal(a, { type: "symbol" })))]);
+    const settled = Number(st.settled), wins = Number(st.wins), losses = Number(st.losses), n = Number(st.signals);
+    document.getElementById("rate").textContent = settled ? `${Math.round(100 * wins / settled)}%` : "n/a";
+    document.getElementById("wl").textContent = `${wins} wins · ${losses} losses`;
+    if (settled) {
+      document.getElementById("barW").style.width = `${100 * wins / settled}%`;
+      document.getElementById("barL").style.width = `${100 * losses / settled}%`;
+    }
+    document.getElementById("sigs").textContent = n;
+    document.getElementById("open").textContent = `${n - settled} open, ${settled} scored`;
+    document.getElementById("sales").textContent = Number(total);
+    document.getElementById("byAsset").textContent = ASSETS.map((a, i) => `${a} ${Number(counts[i])}`).join(" · ");
+
+    const ids = Array.from({ length: Math.min(n, 50) }, (_, i) => n - i);
+    const sigs = await Promise.all(ids.map(id => call("signal", S.nativeToScVal(id, { type: "u32" }))));
+    const rows = sigs.map((s, i) => {
+      if (!s) return "";
+      const id = ids[i];
+      const call_ = s.settled ? (Number(s.direction) === 1 ? "UP ▲" : "DOWN ▼") : '<span class="muted">sealed 🔒</span>';
+      const res = s.settled
+        ? `<span class="pill ${s.win ? "win" : "loss"}">${s.win ? "WIN" : "LOSS"}</span>`
+        : `<span class="pill open">OPEN</span>`;
+      return `<tr><td>${id}</td><td>${s.asset}</td><td>${when(s.committed_at)}</td><td>${dur(s.horizon)}</td>
+        <td>${call_}</td><td>${s.settled ? price(s.entry) : "–"}</td><td>${s.settled ? price(s.exit) : "–"}</td><td>${res}</td></tr>`;
+    }).join("");
+    document.getElementById("rows").innerHTML = rows || '<tr><td colspan="8" class="muted">No signals yet.</td></tr>';
+    document.getElementById("err").textContent = "";
+  } catch (e) {
+    console.error(e);
+    document.getElementById("err").textContent = "Could not read the contract: " + e.message;
+  }
+}
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>
