@@ -2,7 +2,7 @@
 import asyncio, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.update(MERCHANT_PUBLIC="GMERCHANT", PRICE="1", MERCHANT_SECRET="x", DB_PATH=tempfile.mktemp())
-import bot, payments, store
+import bot, payments, store, track
 
 
 class FakeBot:
@@ -21,13 +21,14 @@ def pay(memo, h, amount="1"):
 
 def test_deliver_then_refund_duplicate(monkeypatch):
     refunds = []
-    monkeypatch.setattr(bot, "get_signal", lambda s: f"signal {s}")
+    monkeypatch.setattr(track.signals, "get_signal",
+                        lambda s: {"direction": "UP", "price": 100.0, "reason": f"demo {s}"})
     monkeypatch.setattr(payments, "send_refund", lambda to, amt, memo: refunds.append((to, amt, memo)) or "rh")
     app = FakeApp()
     memo = store.new_order(bot.con, 99, "BTC", "1")
 
     asyncio.run(bot.handle_record(app, pay(memo, "t1")))
-    assert "signal BTC" in app.bot.sent[-1][1]
+    assert "BTC/USDT: UP at 100.00" in app.bot.sent[-1][1]
 
     asyncio.run(bot.handle_record(app, pay(memo, "t1")))       # same tx seen again: ignored
     assert len(app.bot.sent) == 1 and refunds == []
