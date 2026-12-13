@@ -1,0 +1,20 @@
+"""Settings loaded from .env (never commit .env)."""
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+MERCHANT_PUBLIC = os.getenv("MERCHANT_PUBLIC", "")  # G... address that receives payments
+HORIZON_URL = os.getenv("HORIZON_URL", "https://horizon-testnet.stellar.org")
+
+# Price per signal. ASSET_CODE "XLM" = native lumens; otherwise set ASSET_ISSUER too (e.g. USDC).
+PRICE = os.getenv("PRICE", "1")
+ASSET_CODE = os.getenv("ASSET_CODE", "XLM")
+ASSET_ISSUER = os.getenv("ASSET_ISSUER", "")
+
+DB_PATH = os.getenv("DB_PATH", "signalpay.db")
+POLL_SECONDS = int(os.getenv("POLL_SECONDS", "5"))
+ORDER_TTL_MINUTES = int(os.getenv("ORDER_TTL_MINUTES", "30"))
+
+SYMBOLS = ["BTC", "ETH", "BNB"]

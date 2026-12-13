@@ -1,0 +1,4 @@
+stellar-sdk>=13
+python-telegram-bot>=21
+python-dotenv>=1.0
+httpx>=0.27

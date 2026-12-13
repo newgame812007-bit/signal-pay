@@ -1,0 +1,96 @@
+"""Signal Pay: a Telegram bot that sells one signal per Stellar payment.
+
+Flow: /buy BTC -> bot replies with address + amount + unique memo ->
+user pays on Stellar -> watcher sees the payment on Horizon -> bot delivers.
+"""
+import asyncio
+import logging
+
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+import payments
+import store
+from config import ASSET_CODE, MERCHANT_PUBLIC, POLL_SECONDS, PRICE, SYMBOLS, TELEGRAM_TOKEN
+from signals import get_signal
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("signalpay")
+con = store.connect()
+
+
+async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Signal Pay - pay per signal on Stellar.\n"
+        f"/buy <{'|'.join(SYMBOLS)}> - get a payment request ({PRICE} {ASSET_CODE})\n"
+        "/stats - orders so far"
+    )
+
+
+async def buy(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    symbol = (ctx.args[0].upper() if ctx.args else "BTC")
+    if symbol not in SYMBOLS:
+        await update.message.reply_text(f"Choose one of: {', '.join(SYMBOLS)}")
+        return
+    memo = store.new_order(con, update.effective_chat.id, symbol, PRICE)
+    await update.message.reply_text(
+        f"Send exactly {PRICE} {ASSET_CODE} to:\n{MERCHANT_PUBLIC}\n\n"
+        f"MEMO (text, required): {memo}\n\n"
+        "Your signal arrives automatically after the payment confirms (~5 s)."
+    )
+
+
+async def stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    s = store.stats(con)
+    await update.message.reply_text(f"Paid: {s.get('paid', 0)} | Pending: {s.get('pending', 0)}")
+
+
+async def watch_payments(app: Application):
+    cursor = store.get_cursor(con)
+    while True:
+        try:
+            records, cursor = await asyncio.to_thread(payments.fetch_new_payments, cursor)
+            for rec in records:
+                await handle_record(app, rec)
+            store.set_cursor(con, cursor)
+        except Exception:
+            log.exception("watcher error")
+        await asyncio.sleep(POLL_SECONDS)
+
+
+async def handle_record(app: Application, rec: dict):
+    memo = payments.memo_of(rec)
+    tx_hash = rec.get("transaction_hash", "")
+    if not memo or store.tx_already_used(con, tx_hash):
+        return
+    order = store.get_pending(con, memo)
+    if not order or not payments.is_valid_payment(rec, order["price"]):
+        return
+    store.mark_paid(con, memo, tx_hash)
+    log.info("paid %s by tx %s", memo, tx_hash)
+    try:
+        text = await asyncio.to_thread(get_signal, order["symbol"])
+    except Exception:
+        text = "Payment received, but the signal source is unavailable. Please contact support."
+    await app.bot.send_message(
+        order["chat_id"],
+        f"Payment confirmed: {payments.explorer_link(tx_hash)}\n\n{text}",
+    )
+
+
+async def on_start(app: Application):
+    app.create_task(watch_payments(app))
+
+
+def main():
+    if not TELEGRAM_TOKEN or not MERCHANT_PUBLIC:
+        raise SystemExit("Set TELEGRAM_TOKEN and MERCHANT_PUBLIC in .env (see .env.example)")
+    app = Application.builder().token(TELEGRAM_TOKEN).post_init(on_start).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("buy", buy))
+    app.add_handler(CommandHandler("stats", stats))
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()

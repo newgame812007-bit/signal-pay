@@ -1,0 +1,74 @@
+"""Tiny SQLite store for orders and the Horizon paging cursor."""
+import secrets
+import sqlite3
+import time
+
+from config import DB_PATH, ORDER_TTL_MINUTES
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (
+    memo        TEXT PRIMARY KEY,
+    chat_id     INTEGER NOT NULL,
+    symbol      TEXT NOT NULL,
+    price       TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending',  -- pending | paid | expired
+    created_at  INTEGER NOT NULL,
+    tx_hash     TEXT
+);
+CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+def connect(path: str = DB_PATH) -> sqlite3.Connection:
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.executescript(SCHEMA)
+    return con
+
+
+def new_order(con, chat_id: int, symbol: str, price: str) -> str:
+    # Stellar text memos are max 28 bytes; 10 hex chars is plenty and easy to type.
+    memo = "SP" + secrets.token_hex(4).upper()
+    con.execute(
+        "INSERT INTO orders (memo, chat_id, symbol, price, created_at) VALUES (?,?,?,?,?)",
+        (memo, chat_id, symbol, price, int(time.time())),
+    )
+    con.commit()
+    return memo
+
+
+def get_pending(con, memo: str):
+    row = con.execute(
+        "SELECT * FROM orders WHERE memo=? AND status='pending'", (memo,)
+    ).fetchone()
+    if row and time.time() - row["created_at"] > ORDER_TTL_MINUTES * 60:
+        con.execute("UPDATE orders SET status='expired' WHERE memo=?", (memo,))
+        con.commit()
+        return None
+    return row
+
+
+def mark_paid(con, memo: str, tx_hash: str) -> None:
+    con.execute(
+        "UPDATE orders SET status='paid', tx_hash=? WHERE memo=?", (tx_hash, memo)
+    )
+    con.commit()
+
+
+def tx_already_used(con, tx_hash: str) -> bool:
+    return con.execute("SELECT 1 FROM orders WHERE tx_hash=?", (tx_hash,)).fetchone() is not None
+
+
+def get_cursor(con) -> str:
+    row = con.execute("SELECT v FROM kv WHERE k='cursor'").fetchone()
+    return row["v"] if row else "now"
+
+
+def set_cursor(con, cursor: str) -> None:
+    con.execute("INSERT OR REPLACE INTO kv (k, v) VALUES ('cursor', ?)", (cursor,))
+    con.commit()
+
+
+def stats(con) -> dict:
+    rows = con.execute("SELECT status, COUNT(*) n FROM orders GROUP BY status").fetchall()
+    return {r["status"]: r["n"] for r in rows}
