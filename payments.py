@@ -45,6 +45,18 @@ def fetch_new_payments(cursor: str, limit: int = 50):
     return records, new_cursor
 
 
+def initial_cursor() -> str:
+    """Paging token of the newest existing payment, so we start right after it.
+
+    (Horizon's "now" cursor is only meant for streaming; with polling it would
+    keep skipping payments that land between two polls.)
+    """
+    server = Server(HORIZON_URL)
+    resp = server.payments().for_account(MERCHANT_PUBLIC).order(desc=True).limit(1).call()
+    records = resp["_embedded"]["records"]
+    return records[0]["paging_token"] if records else "0"
+
+
 def explorer_link(tx_hash: str) -> str:
     net = "testnet" if "testnet" in HORIZON_URL else "public"
     return f"https://stellar.expert/explorer/{net}/tx/{tx_hash}"

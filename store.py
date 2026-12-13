@@ -61,7 +61,7 @@ def tx_already_used(con, tx_hash: str) -> bool:
 
 def get_cursor(con) -> str:
     row = con.execute("SELECT v FROM kv WHERE k='cursor'").fetchone()
-    return row["v"] if row else "now"
+    return row["v"] if row else ""
 
 
 def set_cursor(con, cursor: str) -> None:

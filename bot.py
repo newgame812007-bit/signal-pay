@@ -16,6 +16,8 @@ from signals import get_signal
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("signalpay")
+# httpx logs full request URLs, which contain the bot token: keep them quiet.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 con = store.connect()
 
 
@@ -49,6 +51,9 @@ async def watch_payments(app: Application):
     cursor = store.get_cursor(con)
     while True:
         try:
+            if not cursor or cursor == "now":
+                cursor = await asyncio.to_thread(payments.initial_cursor)
+                store.set_cursor(con, cursor)
             records, cursor = await asyncio.to_thread(payments.fetch_new_payments, cursor)
             for rec in records:
                 await handle_record(app, rec)
@@ -78,8 +83,12 @@ async def handle_record(app: Application, rec: dict):
     )
 
 
+_watcher = None
+
+
 async def on_start(app: Application):
-    app.create_task(watch_payments(app))
+    global _watcher
+    _watcher = asyncio.create_task(watch_payments(app))
 
 
 def main():

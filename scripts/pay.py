@@ -18,11 +18,17 @@ server = Server(HORIZON_URL)
 asset = Asset.native() if ASSET_CODE.upper() == "XLM" else Asset(ASSET_CODE, ASSET_ISSUER)
 passphrase = Network.TESTNET_NETWORK_PASSPHRASE if "testnet" in HORIZON_URL else Network.PUBLIC_NETWORK_PASSPHRASE
 
+# Use the network's clock, not this computer's: a wrong PC clock would cause tx_too_late.
+from datetime import datetime  # noqa: E402
+
+latest = server.ledgers().order(desc=True).limit(1).call()["_embedded"]["records"][0]
+network_now = int(datetime.fromisoformat(latest["closed_at"].replace("Z", "+00:00")).timestamp())
+
 tx = (
     TransactionBuilder(server.load_account(buyer.public_key), passphrase, base_fee=100)
     .append_payment_op(MERCHANT_PUBLIC, asset, PRICE)
     .add_text_memo(memo)
-    .set_timeout(60)
+    .add_time_bounds(0, network_now + 300)
     .build()
 )
 tx.sign(buyer)
