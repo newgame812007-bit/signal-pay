@@ -75,20 +75,68 @@ def record_sale(order: str, symbol: str, payment_tx: str) -> tuple[str, int]:
     return tx_hash, scval.from_uint64(ret)
 
 
-def read_total() -> int:
-    """Read-only call via simulation (no fee, no signature needed beyond a source account)."""
+def _simulate(fn: str, args=None):
+    """Read-only call via simulation (no fee, nothing submitted)."""
     kp = Keypair.from_secret(MERCHANT_SECRET)
     server = SorobanServer(RPC_URL)
     tx = (
         TransactionBuilder(server.load_account(kp.public_key), PASSPHRASE, base_fee=100)
-        .append_invoke_contract_function_op(CONTRACT_ID, "total", [])
+        .append_invoke_contract_function_op(CONTRACT_ID, fn, args or [])
         .add_time_bounds(0, _network_now() + 300)
         .build()
     )
     sim = server.simulate_transaction(tx)
     if sim.error:
         raise RuntimeError(sim.error)
-    return scval.from_uint64(xdr.SCVal.from_xdr(sim.results[0].xdr))
+    return xdr.SCVal.from_xdr(sim.results[0].xdr)
+
+
+def read_total() -> int:
+    return scval.from_uint64(_simulate("total"))
+
+
+def read_stats() -> dict:
+    m = scval.to_native(_simulate("stats"))
+    return {k.decode() if isinstance(k, bytes) else str(k): v for k, v in m.items()}
+
+
+# ---------- signal track record (commit-reveal) ----------
+
+UP, DOWN = 1, 2
+
+
+def commitment(direction: int, entry: int, salt: bytes) -> bytes:
+    """Must match the contract: sha256(salt || u32 BE direction || i128 BE entry)."""
+    return hashlib.sha256(salt + direction.to_bytes(4, "big") + entry.to_bytes(16, "big", signed=True)).digest()
+
+
+def commit_signal(asset: str, commit: bytes, horizon: int) -> tuple[str, int]:
+    kp = Keypair.from_secret(MERCHANT_SECRET)
+    tx_hash, ret = _submit(
+        lambda tb: tb.append_invoke_contract_function_op(
+            CONTRACT_ID, "commit_signal",
+            [scval.to_symbol(asset), scval.to_bytes(commit), scval.to_uint64(horizon)],
+        ),
+        kp,
+    )
+    return tx_hash, scval.from_uint32(ret)
+
+
+def settle(chain_id: int, direction: int, entry: int, salt: bytes, exit_price: int) -> tuple[str, bool]:
+    kp = Keypair.from_secret(MERCHANT_SECRET)
+    tx_hash, ret = _submit(
+        lambda tb: tb.append_invoke_contract_function_op(
+            CONTRACT_ID, "settle",
+            [scval.to_uint32(chain_id), scval.to_uint32(direction), scval.to_int128(entry),
+             scval.to_bytes(salt), scval.to_int128(exit_price)],
+        ),
+        kp,
+    )
+    return tx_hash, scval.from_bool(ret)
+
+
+def network_now() -> int:
+    return _network_now()
 
 
 def contract_link() -> str:

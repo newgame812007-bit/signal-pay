@@ -12,8 +12,8 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 import payments
 import soroban
 import store
+import track
 from config import ASSET_CODE, MEMO_PREFIX, MERCHANT_PUBLIC, POLL_SECONDS, PRICE, SYMBOLS, TELEGRAM_TOKEN
-from signals import get_signal
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("signalpay")
@@ -27,7 +27,8 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "Signal Pay - pay per signal on Stellar.\n"
         f"/buy <{'|'.join(SYMBOLS)}> - get a payment request ({PRICE} {ASSET_CODE})\n"
         "/stats - orders so far\n"
-        "/proof - total sales verified on-chain (Soroban)"
+        "/proof - total sales verified on-chain (Soroban)\n"
+        "/track - signal win rate, scored on-chain"
     )
 
 
@@ -57,6 +58,38 @@ async def proof(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"Verified sales recorded on Stellar: {total}\nContract: {soroban.contract_link()}"
     )
+
+
+async def track_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not soroban.enabled():
+        await update.message.reply_text("On-chain track record is not configured.")
+        return
+    st = await asyncio.to_thread(soroban.read_stats)
+    open_ = st.get("signals", 0) - st.get("settled", 0)
+    await update.message.reply_text(
+        "Signal track record (scored by the contract, not by us):\n"
+        f"Signals sealed: {st.get('signals', 0)} | Open: {open_}\n"
+        f"Wins: {st.get('wins', 0)} | Losses: {st.get('losses', 0)} | Win rate: {track.win_rate(st)}\n"
+        f"Contract: {soroban.contract_link()}"
+    )
+
+
+async def settle_loop(app: Application):
+    while True:
+        try:
+            for row, exit_price, win, tx in await asyncio.to_thread(track.settle_due, con):
+                result = "WIN" if win else "LOSS"
+                log.info("signal #%s settled %s", row["chain_id"], result)
+                msg = (
+                    f"Signal #{row['chain_id']} ({row['asset']} {row['direction']} at {track.fmt_price(row['entry'])}) "
+                    f"closed at {track.fmt_price(exit_price)}: {result}. Revealed and scored on-chain: "
+                    f"{payments.explorer_link(tx)}"
+                )
+                for chat_id in store.buyers_of(con, row["local_id"]):
+                    await app.bot.send_message(chat_id, msg)
+        except Exception:
+            log.exception("settle error")
+        await asyncio.sleep(60)
 
 
 async def watch_payments(app: Application):
@@ -94,13 +127,28 @@ async def deliver(app: Application, order, memo: str, tx_hash: str):
     store.mark_paid(con, memo, tx_hash)
     log.info("paid %s by tx %s", memo, tx_hash)
     try:
-        text = await asyncio.to_thread(get_signal, order["symbol"])
+        sig = await asyncio.to_thread(track.get_or_create_signal, con, order["symbol"])
     except Exception:
-        text = "Payment received, but the signal source is unavailable. Please contact support."
-    await app.bot.send_message(
-        order["chat_id"],
-        f"Payment confirmed: {payments.explorer_link(tx_hash)}\n\n{text}",
+        log.exception("signal unavailable for %s", memo)
+        await app.bot.send_message(
+            order["chat_id"],
+            f"Payment confirmed: {payments.explorer_link(tx_hash)}\n"
+            "The signal source is unavailable right now; you will get a refund or the signal shortly.",
+        )
+        return
+    store.add_delivery(con, memo, sig["local_id"], order["chat_id"])
+    text = (
+        f"[DEMO] {order['symbol']}/USDT: {sig['direction']} at {track.fmt_price(sig['entry'])}\n"
+        f"Why: {sig['reason']}.\nEducational demo rule, not financial advice."
     )
+    if sig["chain_id"]:
+        hours = sig["horizon"] / 3600
+        text += (
+            f"\n\nSignal #{sig['chain_id']} was sealed on-chain before delivery "
+            f"({payments.explorer_link(sig['commit_tx'])}). It is scored automatically "
+            f"after {hours:g} h - see /track."
+        )
+    await app.bot.send_message(order["chat_id"], f"Payment confirmed: {payments.explorer_link(tx_hash)}\n\n{text}")
     if soroban.enabled():
         app.create_task(record_on_chain(app, order, memo, tx_hash))
 
@@ -140,12 +188,12 @@ async def refund(app: Application, rec: dict, memo: str, tx_hash: str):
         )
 
 
-_watcher = None
+_tasks = []
 
 
 async def on_start(app: Application):
-    global _watcher
-    _watcher = asyncio.create_task(watch_payments(app))
+    _tasks.append(asyncio.create_task(watch_payments(app)))
+    _tasks.append(asyncio.create_task(settle_loop(app)))
 
 
 def main():
@@ -156,6 +204,7 @@ def main():
     app.add_handler(CommandHandler("buy", buy))
     app.add_handler(CommandHandler("stats", stats))
     app.add_handler(CommandHandler("proof", proof))
+    app.add_handler(CommandHandler("track", track_cmd))
     app.run_polling()
 
 

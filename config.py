@@ -21,3 +21,7 @@ ORDER_TTL_MINUTES = int(os.getenv("ORDER_TTL_MINUTES", "30"))
 
 SYMBOLS = ["BTC", "ETH", "BNB"]
 MEMO_PREFIX = "SP"
+
+# How long a signal stays open before it is scored on-chain (seconds). 86400 = daily.
+SIGNAL_HORIZON_SECONDS = int(os.getenv("SIGNAL_HORIZON_SECONDS", "86400"))
+PRICE_SCALE = 10**8
